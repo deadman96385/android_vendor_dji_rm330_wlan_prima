@@ -3961,6 +3961,9 @@ typedef struct
   -------------------------------------------------------------------------*/ 
 VOS_STATUS hdd_parse_config_ini(hdd_context_t *pHddCtx);
 VOS_STATUS hdd_set_sme_config( hdd_context_t *pHddCtx );
+#define WLAN_MAC_FILE "wlan/prima/wlan_mac.bin"
+VOS_STATUS hdd_update_mac_config(hdd_context_t *pHddCtx, v_MACADDR_t *mac_addr);
+
 v_BOOL_t hdd_update_config_dat ( hdd_context_t *pHddCtx );
 VOS_STATUS hdd_cfg_get_config(hdd_context_t *pHddCtx, char *pBuf, int buflen);
 eCsrPhyMode hdd_cfg_xlate_to_csr_phy_mode( eHddDot11Mode dot11Mode );

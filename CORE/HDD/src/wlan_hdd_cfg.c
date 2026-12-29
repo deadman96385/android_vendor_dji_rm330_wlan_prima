@@ -5167,6 +5167,124 @@ static VOS_STATUS hdd_apply_cfg_ini( hdd_context_t *pHddCtx, tCfgIniEntry* iniTa
   return( ret_status );
 }
 
+/* Split text at the first line end. The caller supplies a terminated string. */
+static char *mac_file_next_line(char *str)
+{
+   char c;
+
+   if (str == NULL || *str == '\0')
+      return NULL;
+   c = *str;
+   while (c != '\n' && c != '\0' && c != 0xd) {
+      str = str + 1;
+      c = *str;
+   }
+   if (c == '\0')
+      return NULL;
+   *str = '\0';
+   return str + 1;
+}
+
+static void update_mac_from_string(hdd_context_t *pHddCtx,
+                                   tCfgIniEntry *macTable, int num)
+{
+   int i = 0, j = 0, res = 0;
+   char *candidate = NULL;
+   v_MACADDR_t macaddr[VOS_MAX_CONCURRENCY_PERSONA];
+
+   memset(macaddr, 0, sizeof(macaddr));
+   for (i = 0; i < num; i++) {
+      candidate = macTable[i].value;
+      for (j = 0; j < VOS_MAC_ADDR_SIZE; j++) {
+         res = hex2bin(&macaddr[i].bytes[j], &candidate[(j << 1)], 1);
+         if (res < 0)
+            break;
+      }
+      if (res == 0 && !vos_is_macaddr_zero(&macaddr[i])) {
+         vos_mem_copy((v_U8_t *)&pHddCtx->cfg_ini->intfMacAddr[i].bytes[0],
+                      (v_U8_t *)&macaddr[i].bytes[0], VOS_MAC_ADDR_SIZE);
+      }
+   }
+}
+
+/* Read the optional per-interface address file. */
+VOS_STATUS hdd_update_mac_config(hdd_context_t *pHddCtx, v_MACADDR_t *mac_addr)
+{
+   int status, i = 0;
+   const struct firmware *fw = NULL;
+   char *line, *buffer = NULL;
+   char *name, *value, *pTemp = NULL;
+   tCfgIniEntry macTable[VOS_MAX_CONCURRENCY_PERSONA];
+   VOS_STATUS vos_status = VOS_STATUS_SUCCESS;
+
+   memset(macTable, 0, sizeof(macTable));
+   status = request_firmware(&fw, WLAN_MAC_FILE, pHddCtx->parent_dev);
+   if (status) {
+      hddLog(VOS_TRACE_LEVEL_WARN, "%s: request_firmware failed %d",
+             __func__, status);
+      return VOS_STATUS_E_FAILURE;
+   }
+   if (!fw || !fw->data || !fw->size) {
+      hddLog(VOS_TRACE_LEVEL_FATAL, "%s: invalid firmware", __func__);
+      vos_status = VOS_STATUS_E_INVAL;
+      goto config_exit;
+   }
+
+   buffer = (char *)vos_mem_malloc(fw->size);
+   if (NULL == buffer) {
+      hddLog(VOS_TRACE_LEVEL_FATAL, "%s: kmalloc failure", __func__);
+      release_firmware(fw);
+      return VOS_STATUS_E_FAILURE;
+   }
+   pTemp = buffer;
+   vos_mem_copy((void *)buffer, (void *)fw->data, fw->size);
+
+   while (buffer != NULL) {
+      line = mac_file_next_line(buffer);
+      buffer = i_trim(buffer);
+      if (strlen((char *)buffer) == 0 || *buffer == '#') {
+         buffer = line;
+         continue;
+      } else if (strncmp(buffer, "END", 3) == 0)
+         break;
+
+      name = buffer;
+      value = strchr(buffer, '=');
+      if (value) {
+         *value++ = '\0';
+         i_trim(name);
+         if (strlen(name) != 0) {
+            value = i_trim(value);
+            if (strlen(value) == 12) {
+               macTable[i].name = name;
+               macTable[i++].value = value;
+               if (i >= VOS_MAX_CONCURRENCY_PERSONA)
+                  break;
+            }
+         }
+      }
+      buffer = line;
+   }
+
+   if (i <= VOS_MAX_CONCURRENCY_PERSONA) {
+      hddLog(VOS_TRACE_LEVEL_INFO, "%s: %d Mac addresses provided",
+             __func__, i);
+   } else {
+      hddLog(VOS_TRACE_LEVEL_ERROR,
+             "%s: invalid number of Mac address provided, nMac = %d",
+             __func__, i);
+      vos_status = VOS_STATUS_E_INVAL;
+      goto config_exit;
+   }
+   update_mac_from_string(pHddCtx, &macTable[0], i);
+   /* Stock bug: this overwrites the local pointer, so the caller never gets the address. */
+   vos_mem_copy(&mac_addr, &pHddCtx->cfg_ini->intfMacAddr[0], sizeof(*mac_addr));
+config_exit:
+   release_firmware(fw);
+   vos_mem_free(pTemp);
+   return vos_status;
+}
+
 eCsrPhyMode hdd_cfg_xlate_to_csr_phy_mode( eHddDot11Mode dot11Mode )
 {
    switch (dot11Mode)

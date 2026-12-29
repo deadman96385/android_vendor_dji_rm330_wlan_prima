@@ -14211,18 +14211,34 @@ int hdd_wlan_startup(struct device *dev )
       goto err_vosclose;
    }
 
-   // Get mac addr from platform driver
-   ret = wcnss_get_wlan_mac_address((char*)&mac_addr.bytes);
+   /* Prefer the address provisioned by the platform. */
+   memset(&mac_addr, 0, sizeof(mac_addr));
+   ret = wcnss_get_wlan_mac_address((char *)&mac_addr.bytes);
 
-   if ((0 == ret) && (!vos_is_macaddr_zero(&mac_addr)))
-   {
-      /* Store the mac addr for first interface */
-      pHddCtx->cfg_ini->intfMacAddr[0] = mac_addr;
-
+   if (vos_is_macaddr_zero(&mac_addr)) {
+      /* The platform has no address. Try the per-interface file
+       * before the NV and configuration defaults.
+       */
       hddLog(VOS_TRACE_LEVEL_ERROR,
-             "%s: WLAN Mac Addr: "
-             MAC_ADDRESS_STR, __func__,
+             "%s:%d WLAN Mac Addr: " MAC_ADDRESS_STR, __func__, __LINE__,
              MAC_ADDR_ARRAY(pHddCtx->cfg_ini->intfMacAddr[0].bytes));
+
+      ret = hdd_update_mac_config(pHddCtx, &mac_addr);
+      if (ret)
+         hddLog(VOS_TRACE_LEVEL_WARN, "%s: %d: Failed to update MAC from %s ret: %d",
+                __func__, __LINE__, WLAN_MAC_FILE, ret);
+   }
+
+   /* Record the selected configuration before generating the other
+    * interface addresses. */
+   hddLog(VOS_TRACE_LEVEL_ERROR,
+          "%s:%d WLAN Mac Addr: " MAC_ADDRESS_STR, __func__, __LINE__,
+          MAC_ADDR_ARRAY(pHddCtx->cfg_ini->intfMacAddr[0].bytes));
+
+   if ((0 == ret) && !vos_is_macaddr_zero(&mac_addr))
+   {
+      /* Store the platform or file address for the first interface. */
+      pHddCtx->cfg_ini->intfMacAddr[0] = mac_addr;
 
       /* Here, passing Arg2 as 1 because we do not want to change the
          last 3 bytes (means non OUI bytes) of first interface mac
@@ -14270,7 +14286,7 @@ int hdd_wlan_startup(struct device *dev )
 #endif //WLAN_AUTOGEN_MACADDR_FEATURE
       {
          hddLog(VOS_TRACE_LEVEL_ERROR,
-                "%s: Invalid MAC address in NV, using MAC from ini file "
+                "%s: Invalid MAC address in NV, using MAC from ini or wlan_mac file "
                 MAC_ADDRESS_STR, __func__,
                 MAC_ADDR_ARRAY(pHddCtx->cfg_ini->intfMacAddr[0].bytes));
       }
